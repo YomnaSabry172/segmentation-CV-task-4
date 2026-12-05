@@ -6,6 +6,10 @@ from collections import deque
 
 import numpy as np
 
+# neighbor offsets (row change, col change): looping over them = "look at the neighbors"
+_OFFSETS_8 = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
+_OFFSETS_4 = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+
 
 def region_grow(img: np.ndarray, seeds: list[tuple[int, int]], threshold: float = 15.0,
                 connectivity: int = 8) -> np.ndarray:
@@ -23,7 +27,39 @@ def region_grow(img: np.ndarray, seeds: list[tuple[int, int]], threshold: float 
     Returns:
         (H, W) int32: 0 = unassigned, i = grown from seed i (1-based).
     """
-    raise NotImplementedError("TODO (Lead): region_grow")
+    H, W = img.shape[:2]
+    # (H, W, channels) as plain Python lists: gray (1 value) and color (3 values) use the SAME
+    # code, and Python lists are faster than NumPy when we read one pixel at a time
+    pix = img.reshape(H, W, -1).astype(np.float64).tolist()
+    labels = np.zeros((H, W), dtype=np.int32)          # 0 = unassigned, also means "not visited"
+    thr2 = threshold ** 2                              # compare squared distances: no sqrt per check
+    offsets = _OFFSETS_8 if connectivity == 8 else _OFFSETS_4
+
+    for label, (r0, c0) in enumerate(seeds, start=1):
+        if labels[r0, c0] != 0:
+            continue                                   # seed is inside an earlier region
+        labels[r0, c0] = label
+        region_sum = list(pix[r0][c0])                 # running sum of the region's pixels
+        count = 1
+        mean = list(region_sum)                        # region mean: updated ONLY when a pixel joins
+        queue = deque([(r0, c0)])                      # pixels whose neighbors still need checking
+
+        while queue:                                   # BFS: the region grows outward in rings
+            r, c = queue.popleft()
+            for dr, dc in offsets:
+                nr, nc = r + dr, c + dc
+                if not (0 <= nr < H and 0 <= nc < W) or labels[nr, nc] != 0:
+                    continue                           # outside the image or already taken
+                v = pix[nr][nc]
+                dist2 = sum((a - m) ** 2 for a, m in zip(v, mean))   # (a−b)² gray, squared Euclidean color
+                if dist2 <= thr2:                      # same test as distance <= threshold
+                    labels[nr, nc] = label
+                    count += 1
+                    for ch in range(len(v)):
+                        region_sum[ch] += v[ch]
+                    mean = [s / count for s in region_sum]           # region changed → new mean
+                    queue.append((nr, nc))
+    return labels
 
 
 if __name__ == "__main__":
