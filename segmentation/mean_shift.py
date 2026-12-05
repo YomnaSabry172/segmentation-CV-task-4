@@ -21,7 +21,32 @@ def mean_shift(points: np.ndarray, max_iter: int = 50, tol: float = 1e-3) -> tup
     Returns:
         (labels (n,), modes (m, d)).
     """
-    raise NotImplementedError("TODO (D): mean_shift")
+    X = points                                    # the data (never moves)
+    pos = points.copy()                           # the windows (they move)
+    active = np.ones(len(pos), dtype=bool)        # windows that are still moving
+    for _ in range(max_iter):
+        idx = np.flatnonzero(active)
+        if idx.size == 0:
+            break                                 # every window has converged
+        # flat kernel as a matrix: 1 = data point inside the window (radius 1)
+        W = (squared_distances(pos[idx], X) < 1.0).astype(np.float64)
+        new = (W @ X) / W.sum(axis=1, keepdims=True)              # mean of points in each window
+        moved = np.sqrt(((new - pos[idx]) ** 2).sum(axis=1))      # how far each window moved
+        pos[idx] = new
+        active[idx[moved < tol]] = False          # barely moved -> at its peak -> done
+
+    # merge windows that reached the same peak (closer than 0.5)
+    modes: list[np.ndarray] = []
+    labels = np.empty(len(pos), dtype=np.int64)
+    for i, p in enumerate(pos):
+        for m_idx, m in enumerate(modes):
+            if np.sum((p - m) ** 2) < 0.25:       # distance < 0.5 (squared: 0.25)
+                labels[i] = m_idx
+                break
+        else:                                     # no close mode -> new mode
+            modes.append(p)
+            labels[i] = len(modes) - 1
+    return labels, np.array(modes)
 
 
 def mean_shift_segment(img: np.ndarray, bandwidth_color: float = 20.0, use_xy: bool = False,
@@ -42,7 +67,17 @@ def mean_shift_segment(img: np.ndarray, bandwidth_color: float = 20.0, use_xy: b
     Returns:
         (H, W) int32 labels.
     """
-    raise NotImplementedError("TODO (D): mean_shift_segment")
+    H, W = img.shape[:2]
+    c = 1 if img.ndim == 2 else 3                 # number of value channels
+    X = pixel_features(img, use_xy, 1.0)          # (H*W, c) or (H*W, c+2)
+    X[:, :c] /= bandwidth_color                   # after scaling, the window radius is 1
+    if use_xy:
+        X[:, c:] /= bandwidth_spatial
+    rng = np.random.default_rng(seed)
+    idx = rng.choice(len(X), min(sample_size, len(X)), replace=False)
+    _, modes = mean_shift(X[idx])                 # mean shift on the sample only
+    labels = squared_distances(X, modes).argmin(axis=1)   # every pixel -> nearest mode
+    return labels.reshape(H, W).astype(np.int32)
 
 
 if __name__ == "__main__":

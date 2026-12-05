@@ -18,7 +18,22 @@ def initial_clusters(img: np.ndarray, bins_per_channel: int = 8) -> tuple[np.nda
     Returns:
         (reps (m, d) mean value per cluster, counts (m,), pixel_cluster (H, W) int32).
     """
-    raise NotImplementedError("TODO (D): initial_clusters")
+    H, W = img.shape[:2]
+    if img.ndim == 2:                                       # GRAY: key = gray level
+        keys = img.ravel().astype(np.int64)
+        values = keys[:, None].astype(np.float64)           # (N, 1)
+    else:                                                   # COLOR: key = 3D bin index
+        b = bins_per_channel
+        q = (img.astype(np.int64) * b) // 256               # each channel -> 0..b-1
+        keys = (q[..., 0] * b * b + q[..., 1] * b + q[..., 2]).ravel()
+        values = img.reshape(-1, 3).astype(np.float64)      # (N, 3)
+    _, pixel_cluster, counts = np.unique(keys, return_inverse=True, return_counts=True)
+    pixel_cluster = pixel_cluster.ravel()
+    m, d = len(counts), values.shape[1]
+    reps = np.zeros((m, d))
+    for ch in range(d):                                     # mean value per initial cluster
+        reps[:, ch] = np.bincount(pixel_cluster, weights=values[:, ch], minlength=m) / counts
+    return reps, counts.astype(np.float64), pixel_cluster.reshape(H, W).astype(np.int32)
 
 
 def agglomerate(reps: np.ndarray, counts: np.ndarray, n_clusters: int, linkage: str = "centroid") -> np.ndarray:
@@ -35,7 +50,40 @@ def agglomerate(reps: np.ndarray, counts: np.ndarray, n_clusters: int, linkage: 
     Returns:
         (m,) final label per rep, values 0..n_clusters−1.
     """
-    raise NotImplementedError("TODO (D): agglomerate")
+    m = len(reps)
+    n = counts.astype(np.float64).copy()
+    D = squared_distances(reps, reps).astype(np.float64)
+    np.fill_diagonal(D, np.inf)
+    owner = np.arange(m)                       # which surviving cluster each rep belongs to
+    n_active = m
+    while n_active > n_clusters:
+        i, j = np.unravel_index(np.argmin(D), D.shape)
+        if i > j:
+            i, j = j, i                        # smaller index survives
+        d_ij = D[i, j]                         # save BEFORE overwriting
+        d_i, d_j = D[i].copy(), D[j].copy()
+        # Lance-Williams: new distance to every other cluster from the OLD distances
+        if linkage == "single":
+            new_row = np.minimum(d_i, d_j)
+        elif linkage == "complete":
+            new_row = np.maximum(d_i, d_j)
+        elif linkage == "average":
+            new_row = (n[i] * d_i + n[j] * d_j) / (n[i] + n[j])
+        elif linkage == "centroid":
+            new_row = ((n[i] * d_i + n[j] * d_j) / (n[i] + n[j])
+                       - n[i] * n[j] * d_ij / (n[i] + n[j]) ** 2)
+        else:
+            raise ValueError(f"unknown linkage {linkage}")
+        D[i, :] = new_row
+        D[:, i] = new_row
+        D[i, i] = np.inf
+        D[j, :] = np.inf                       # j is gone (after building the new row)
+        D[:, j] = np.inf
+        owner[owner == j] = i
+        n[i] += n[j]
+        n_active -= 1
+    _, final = np.unique(owner, return_inverse=True)   # relabel survivors 0..n_clusters-1
+    return final.ravel()
 
 
 def agglomerative_segment(img: np.ndarray, n_clusters: int = 4, linkage: str = "centroid",
@@ -50,7 +98,10 @@ def agglomerative_segment(img: np.ndarray, n_clusters: int = 4, linkage: str = "
     Returns:
         (H, W) int32 labels 0..n_clusters−1.
     """
-    raise NotImplementedError("TODO (D): agglomerative_segment")
+    reps, counts, pixel_cluster = initial_clusters(img, bins_per_channel)
+    n_clusters = min(n_clusters, len(reps))
+    final = agglomerate(reps, counts, n_clusters, linkage)
+    return final[pixel_cluster].astype(np.int32)       # pixel -> initial cluster -> final cluster
 
 
 if __name__ == "__main__":
