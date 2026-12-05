@@ -19,7 +19,31 @@ def otsu_from_histogram(hist: np.ndarray) -> int:
     Returns:
         T (int, 0..254).
     """
-    raise NotImplementedError("TODO (C): otsu_from_histogram")
+    h = np.asarray(hist, dtype=np.float64)
+    total = h.sum()
+    if total <= 0.0:
+        return 0                                # guard empty histogram against 0 / 0
+
+    p = h / total
+    mu_T = float((np.arange(256) * p).sum())    # whole-image mean, computed once
+    q1 = 0.0                                    # running fraction of pixels in class 1
+    m1 = 0.0                                    # running Σ i·p(i) of class 1
+    best_t, best_var = 0, -1.0
+
+    for t in range(255):
+        pt = float(p[t])
+        q1 += pt                                # level t moves from class 2 into class 1
+        m1 += t * pt
+        q2 = 1.0 - q1
+        # 1e-12 tolerance avoids dividing by tiny float rounding drift near 0 or 1
+        if q1 <= 1e-12 or q2 <= 1e-12:
+            continue
+        mu1 = m1 / q1
+        mu2 = (mu_T - m1) / q2
+        var_b = q1 * q2 * (mu1 - mu2) ** 2
+        if var_b > best_var:
+            best_var, best_t = var_b, t
+    return best_t
 
 
 def otsu_threshold(gray: np.ndarray) -> tuple[int, np.ndarray]:
@@ -30,7 +54,8 @@ def otsu_threshold(gray: np.ndarray) -> tuple[int, np.ndarray]:
     Returns:
         (T, binary) with binary (H, W) uint8 0/255.
     """
-    raise NotImplementedError("TODO (C): otsu_threshold")
+    T = otsu_from_histogram(compute_histogram(gray))
+    return T, binarize(gray, T)
 
 
 if __name__ == "__main__":
