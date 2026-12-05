@@ -99,7 +99,7 @@ flowchart LR
 | **Mean shift** | color bandwidth 5–80 · use position · spatial bandwidth 10–200 · sample size 500–4000 |
 
 Color images stay RGB, images without color are processed as 1-channel gray. Pixels that region
-growing never reached are shown black. The status bar shows the number of regions and the time of the
+growing never reached are shown as a pale copy of the original, so they never look like a dark region. The status bar shows the number of regions and the time of the
 method call alone (not the drawing).
 
 ---
@@ -113,7 +113,7 @@ method call alone (not the drawing).
 |---|---|
 | Threshold rule (one function, `image_io.binarize`) | pixel `<= T` → 0 (black), `> T` → 255 (white) |
 | Spectral output | class *k* of *n* → `round(k·255/(n−1))` → 0 / 128 / 255 (3 classes), 0 / 85 / 170 / 255 (4 classes) |
-| Segmentation output | `(H, W)` label map, one integer per pixel. Region growing: 0 = not reached |
+| Segmentation output | `(H, W)` label map, one integer per pixel. Region growing: 0 = not reached (shown pale) |
 | Pixels as points (k-means, mean shift) | `[I]` gray, `[R, G, B]` color, plus `[x, y]` scaled to 0–255 when position is used |
 
 </details>

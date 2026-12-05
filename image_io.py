@@ -181,7 +181,8 @@ def labels_to_mean_color(img: np.ndarray, labels: np.ndarray, unassigned_label: 
     Args:
         img: (H, W) gray or (H, W, 3) RGB, uint8.
         labels: (H, W) int label map. Unused label values (gaps) are fine.
-        unassigned_label: pixels with this label are painted black (region growing uses 0).
+        unassigned_label: pixels with this label keep a FADED copy of the original
+            (region growing uses 0), so "not reached" never looks like a dark region.
     Returns:
         uint8 image, same shape as img.
     """
@@ -193,10 +194,13 @@ def labels_to_mean_color(img: np.ndarray, labels: np.ndarray, unassigned_label: 
     # mean per label: sum of each channel per label / count (one pass per channel)
     means = np.stack([np.bincount(flat, weights=values[:, ch], minlength=K) for ch in range(values.shape[1])], axis=1)
     means /= np.maximum(counts, 1)[:, None]                  # unused labels: avoid 0/0
-    if unassigned_label is not None and 0 <= unassigned_label < K:
-        means[unassigned_label] = 0.0                        # black
-    out = np.round(means[flat]).astype(np.uint8)
-    return out.reshape(img.shape)
+    out = means[flat]                                        # every pixel → its region's mean
+    if unassigned_label is not None:
+        # not reached: 35% original + 65% white = a pale copy. Regions are flat colors,
+        # the pale copy still shows the original texture, so the two can't be confused
+        free = flat == unassigned_label
+        out[free] = 0.35 * values[free] + 0.65 * 255.0
+    return np.round(out).astype(np.uint8).reshape(img.shape)
 
 
 def to_qpixmap(img: np.ndarray):
