@@ -34,50 +34,61 @@ def _class_scores(hist: np.ndarray) -> np.ndarray:
         return np.where(w > 1e-12, (m - w * mu_T) ** 2 / w, 0.0)
 
 
-def spectral_thresholds(hist: np.ndarray, n_classes: int = 3) -> list[int]:
-    """Multi-Otsu thresholds of a histogram.
+def spectral_thresholds(
+    hist: np.ndarray,
+    n_classes: int = 3
+) -> list[int]:
 
-    Maximize σ²_B = Σ w_k(μ_k − μ_T)² over t1 < t2 (3 classes) or t1 < t2 < t3 (4 classes).
-    BOTH 3 and 4 are required. The score of every possible class [a..b] is computed once in a
-    table; each threshold combination then just adds table entries. Works on ANY histogram
-    (B's local.py calls it per block).
+    if not isinstance(n_classes, (int, np.integer)):
+        raise ValueError("n_classes must be an integer")
 
-    Args:
-        hist: (256,) pixel counts per gray level.
-        n_classes: 3 or 4.
-    Returns:
-        Increasing thresholds: [t1, t2] or [t1, t2, t3].
-    Raises:
-        ValueError: n_classes is not 3 or 4.
-    """
-    if n_classes not in (3, 4):
-        raise ValueError("n_classes must be 3 or 4")
+    if not 2 <= n_classes <= 256:
+        raise ValueError("n_classes must be between 2 and 256")
 
+    # Reuse the existing class score matrix
     S = _class_scores(hist)
-    t = np.arange(255)                   # candidate thresholds 0..254 (last class gets <= 255)
-    first = S[0, t]                      # first[i]  = score of class 0..i
-    mid = S[t + 1][:, t]                 # mid[i, j] = score of class i+1..j
-    last = S[t + 1, 255]                 # last[j]   = score of class j+1..255
-    valid = t[None, :] > t[:, None]      # valid[i, j]: j > i (strictly increasing thresholds)
 
-    if n_classes == 3:
-        var_b = np.where(valid, first[:, None] + mid + last[None, :], -np.inf)
-        t1, t2 = np.unravel_index(int(var_b.argmax()), var_b.shape)
-        return [int(t1), int(t2)]
+    L = 256
 
-    # n_classes == 4: tail(t2, t3) doesn't depend on t1, so precompute it once
-    tail = np.where(valid, mid + last[None, :], -np.inf)
-    best_var = -1.0                      # < 0 so constant histograms (score 0) still update best
-    best = [0, 1, 2]
-    for t1 in range(253):                # t1 <= 252 so t1 < t2 < t3 <= 254 remains feasible
-        var_b = first[t1] + mid[t1, t1 + 1:, None] + tail[t1 + 1:]
-        idx = int(var_b.argmax())        # single scan of var_b gives both argmax and max value
-        val = float(var_b.flat[idx])
-        if val > best_var:
-            best_var = val
-            rel_t2, t3 = np.unravel_index(idx, var_b.shape)
-            best = [int(t1), int(t1 + 1 + rel_t2), int(t3)]
-    return best
+    # Dynamic programming tables
+    best = np.full(
+        (n_classes + 1, L), -np.inf
+    )
+
+    prev = np.full(
+        (n_classes + 1, L), -1, dtype=int
+    )
+
+    # Base case: one class from intensity 0 to end
+    best[1] = S[0]
+
+    # Find the best partition for each number of classes
+    for k in range(2, n_classes + 1):
+
+        for end in range(k - 1, L):
+
+            starts = np.arange(k - 1, end + 1)
+
+            scores = (
+                best[k - 1, starts - 1]
+                + S[starts, end]
+            )
+
+            i = int(np.argmax(scores))
+
+            best[k, end] = scores[i]
+            prev[k, end] = starts[i] - 1
+
+    # Recover the optimal thresholds
+    thresholds = []
+    end = L - 1
+
+    for k in range(n_classes, 1, -1):
+
+        end = int(prev[k, end])
+        thresholds.append(end)
+
+    return thresholds[::-1]
 
 
 def apply_classes(gray: np.ndarray, thresholds: list[int]) -> np.ndarray:

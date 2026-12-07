@@ -28,41 +28,77 @@ def _apply_thresholds(block: np.ndarray, thresholds: int | list[int], method: st
     return binarize(block, thresholds)
 
 
-def local_threshold(gray: np.ndarray, block_size: int = 64, method: str = "otsu",
-                    min_std: float = 10.0) -> np.ndarray:
-    """Threshold each block_size × block_size block with its own threshold(s).
+def local_threshold(
+    gray: np.ndarray,
+    block_size: int = 64,
+    method: str = "otsu",
+    min_std: float = 10.0,
+    *,
+    return_details: bool = False
+) -> np.ndarray | tuple[np.ndarray, np.ndarray, np.ndarray]:
 
-    Per block: block histogram → threshold(s) with the chosen method:
-      "otsu"     → otsu_from_histogram    → binarize
-      "optimal"  → optimal_from_histogram (starts from the block mean) → binarize
-      "spectral" → spectral_thresholds(hist, 3) → apply_classes
-    Low-contrast block (std < min_std): use the GLOBAL threshold(s) of the same method
-    (computed once on the whole image) for that block.
-
-    Args:
-        gray: (H, W) uint8.
-        block_size: block side in pixels (edge blocks are smaller).
-        method: "otsu", "optimal" or "spectral".
-        min_std: blocks with a lower standard deviation use the global threshold(s).
-    Returns:
-        (H, W) uint8 (0/255, or 0/128/255 for spectral).
-    """
     if gray.ndim != 2 or gray.dtype != np.uint8 or gray.size == 0:
         raise ValueError("gray must be a nonempty 2D uint8 image")
+
     if not isinstance(block_size, (int, np.integer)) or block_size < 1:
         raise ValueError("block_size must be a positive integer")
+
     if not np.isfinite(min_std) or min_std < 0:
         raise ValueError("min_std must be finite and nonnegative")
 
     global_th = _thresholds(compute_histogram(gray), method)
+
     out = np.zeros_like(gray, dtype=np.uint8)
+
     H, W = gray.shape
+
+    # Number of block rows and columns
+    rows = (H + block_size - 1) // block_size
+    cols = (W + block_size - 1) // block_size
+
+    # Store threshold(s) for each block
+    threshold_map = np.empty((rows, cols), dtype=object)
+
+    # Store whether each block uses the global threshold
+    global_mask = np.zeros((rows, cols), dtype=bool)
+
     for r in range(0, H, block_size):
+
         for c in range(0, W, block_size):
-            block = gray[r:r + block_size, c:c + block_size]
-            th = (global_th if block.std() < min_std
-                  else _thresholds(compute_histogram(block), method))
-            out[r:r + block_size, c:c + block_size] = _apply_thresholds(block, th, method)
+
+            block = gray[
+                r:r + block_size,
+                c:c + block_size
+            ]
+
+            use_global = block.std() < min_std
+
+            if use_global:
+                th = global_th
+            else:
+                th = _thresholds(
+                    compute_histogram(block), method
+                )
+
+            # Convert pixel coordinates to block indices
+            br = r // block_size
+            bc = c // block_size
+
+            # Store actual threshold values
+            if method == "spectral":
+                threshold_map[br, bc] = tuple(th)
+            else:
+                threshold_map[br, bc] = (int(th),)
+
+            global_mask[br, bc] = use_global
+
+            # Apply threshold
+            out[r:r + block_size, c:c + block_size] = \
+                _apply_thresholds(block, th, method)
+
+    if return_details:
+        return out, threshold_map, global_mask
+
     return out
 
 

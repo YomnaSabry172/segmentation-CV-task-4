@@ -28,6 +28,13 @@ from thresholding.optimal import optimal_threshold
 from thresholding.otsu import otsu_threshold
 from thresholding.spectral import spectral_threshold
 
+from PyQt5.QtWidgets import (
+    QTableWidget,
+    QTableWidgetItem,
+    QAbstractItemView,
+    QHeaderView
+)
+
 # ----------------------------------------------------------------------------- theme
 
 BG = "#F7FBFB"        # window background, image area
@@ -333,8 +340,12 @@ class MainWindow(QMainWindow):
         self.t_params.addWidget(self._note("No parameters. First guess: the 4 corner pixels are background."))
         self.t_params.addWidget(self._note("No parameters. Tries every threshold and keeps the best split."))
         self.t_classes = QComboBox()
-        self.t_classes.addItems(["3", "4"])
-        self.t_params.addWidget(self._form([("Classes", self.t_classes)]))
+        self.t_classes.addItems(
+            [str(n) for n in range(3, 21)]
+        )
+        self.t_params.addWidget(
+            self._form([("Classes", self.t_classes)])
+        )
         self.t_block = self._spin(16, 256, 64, 16)
         self.t_inner = QComboBox()
         self.t_inner.addItems(["Otsu", "Optimal", "Spectral"])
@@ -359,8 +370,36 @@ class MainWindow(QMainWindow):
         box_o, self.t_original = self._image_box("Original (gray)", "Load an image")
         box_r, self.t_result = self._image_box("Result", "Press Run")
         self.hist_canvas = HistogramCanvas()
+
+        # Threshold matrix
+        self.t_threshold_table = QTableWidget()
+
+        self.t_threshold_table.setEditTriggers(
+            QAbstractItemView.NoEditTriggers
+        )
+
+        self.t_threshold_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeToContents
+        )
+
+        self.t_threshold_table.verticalHeader().setSectionResizeMode(
+            QHeaderView.ResizeToContents
+        )
+
+        # Bottom panel with two tabs
+        self.t_analysis_tabs = QTabWidget()
+
+        self.t_analysis_tabs.addTab(
+            self.hist_canvas, "Histogram"
+        )
+
+        self.t_analysis_tabs.addTab(
+            self.t_threshold_table, "Local Threshold Matrix"
+        )
+
         hist_box = QFrame(objectName="imageBox")
-        QVBoxLayout(hist_box).addWidget(self.hist_canvas)
+
+        QVBoxLayout(hist_box).addWidget(self.t_analysis_tabs)
         display.addWidget(box_o, 0, 0)
         display.addWidget(box_r, 0, 1)
         display.addWidget(hist_box, 1, 0, 1, 2)
@@ -502,8 +541,69 @@ class MainWindow(QMainWindow):
         self.t_original.set_image(self.t_gray)
         self.t_result.clear_image("Press Run")
         self.hist_canvas.set_histogram(self.t_hist)
+        self.t_threshold_table.setRowCount(0)
+        self.t_threshold_table.setColumnCount(0)
+
+        self.t_analysis_tabs.setCurrentIndex(0)
         h, w = self.t_gray.shape
         self.statusBar().showMessage(f"Loaded {name}  |  {w}×{h}, gray")
+
+    def show_local_thresholds(
+    self,
+    threshold_map,
+    global_mask,
+    block_size
+):
+        rows, cols = threshold_map.shape
+
+        table = self.t_threshold_table
+
+        table.clear()
+        table.setRowCount(rows)
+        table.setColumnCount(cols)
+
+        table.setHorizontalHeaderLabels(
+            [f"C{c + 1}" for c in range(cols)]
+        )
+
+        table.setVerticalHeaderLabels(
+            [f"R{r + 1}" for r in range(rows)]
+        )
+
+        for r in range(rows):
+
+            for c in range(cols):
+
+                thresholds = threshold_map[r, c]
+
+                text = ", ".join(map(str, thresholds))
+
+                if global_mask[r, c]:
+                    text += " (G)"
+
+                item = QTableWidgetItem(text)
+
+                item.setTextAlignment(Qt.AlignCenter)
+
+                if global_mask[r, c]:
+                    item.setBackground(QColor("#E2E8F0"))
+                    source = "Global fallback"
+                else:
+                    item.setBackground(QColor("#D6F0EE"))
+                    source = "Local threshold"
+
+                item.setForeground(QColor("#264653"))
+
+                item.setToolTip(
+                    f"{source}\n"
+                    f"Thresholds: {thresholds}\n"
+                    f"Starting pixel: "
+                    f"({r * block_size}, {c * block_size})"
+                )
+
+                table.setItem(r, c, item)
+
+        self.t_analysis_tabs.setCurrentIndex(1)
 
     def on_run_threshold(self) -> None:
         """Run the selected thresholding method on the cached gray image."""
@@ -521,19 +621,42 @@ class MainWindow(QMainWindow):
             fn = lambda: spectral_threshold(gray, n)
         else:
             bs, inner, ms = self.t_block.value(), self.t_inner.currentText(), float(self.t_min_std.value())
-            fn = lambda: local_threshold(gray, bs, inner.lower(), ms)
+            fn = lambda: local_threshold(
+                                        gray,
+                                        bs,
+                                        inner.lower(),
+                                        ms,
+                                        return_details=True
+                                    )
 
         res = self._timed(fn)
         if res is None:
             return
         value, seconds = res
         if method == "Local":
-            out, thresholds = value, []
-            info = f"block {bs}, inner {inner}, min std {ms:g}"
+
+            out, threshold_map, global_mask = value
+
+            thresholds = []
+
+            self.show_local_thresholds(
+                threshold_map,
+                global_mask,
+                bs
+            )
+
+            info = (
+                f"block {bs}, inner {inner}, "
+                f"min std {ms:g}"
+            )
         else:
             T, out = value
             thresholds = [int(t) for t in T] if isinstance(T, (list, tuple)) else [int(T)]
             info = "T = " + ", ".join(map(str, thresholds))
+            self.t_threshold_table.setRowCount(0)
+            self.t_threshold_table.setColumnCount(0)
+
+            self.t_analysis_tabs.setCurrentIndex(0)
         if not self._check_shape(out, gray.shape, method):
             return
         self.t_result.set_image(out)
